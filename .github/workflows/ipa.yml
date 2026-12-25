@@ -154,8 +154,53 @@ jobs:
       - name: Checkout YouMod
         uses: actions/checkout@v7
         with:
-          sparse-checkout: tools
+          repository: Tonwalter888/YouMod
+          ref: pre-release
           path: YouMod
+
+      - name: Install dependencies
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install make ldid gnu-sed autoconf automake libtool pkg-config dpkg
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+          echo "THEOS=${{ github.workspace }}/theos" >> $GITHUB_ENV
+
+      # Original from YTweaks
+      - name: Get Theos commit
+        run: |
+          get_commit_hash() {
+            local repo_url=$1
+            git ls-remote "$repo_url" HEAD | awk '{print substr($1,1,7)}'
+          }
+          echo "THEOS_COMMIT=$(get_commit_hash "https://github.com/roothide/theos")" >> $GITHUB_ENV
+
+      - name: Cache Theos
+        id: cache-theos
+        uses: actions/cache@v6
+        with:
+          path: theos
+          key: YouMod-16.5-SDK-${{ env.THEOS_COMMIT }}
+
+      - name: Setup Theos
+        if: ${{ steps.cache-theos.outputs.cache-hit != 'true' }}
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-src: 'https://github.com/roothide/theos'
+          theos-sdks: 'https://github.com/Tonwalter888/iOS-16.5-SDK'
+          theos-sdks-branch: 'main'
+
+      - name: Fix Theos od broken pipe issue
+        run: sed -i 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh"
+
+      - name: Build YouMod
+        run: |
+          cd YouMod
+          export VERSION="$(date -u +%Y.%-m.%-d)-${{ github.run_number }}"
+          export SHA=$(git rev-parse HEAD)
+          perl -pi -e 's/^Version:.*/Version: $ENV{VERSION}/' control
+          perl -pi -e 's/(#define YouModVersion @\")[^\"]*/$1$ENV{VERSION}/; s/(#define YouModCommit @\")[^\"]*/$1$ENV{SHA}/' Files/Headers.h
+          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp packages/*_iphoneos-arm64.deb "${{ github.workspace }}/youmod.deb"
 
       - name: Clone Open in YouTube (Safari Extension)
         run: |
@@ -193,7 +238,6 @@ jobs:
           [ "${{ inputs.volboost }}" = true ] && rel irum0320/VolumeBoostYT '*_iphoneos-arm64.deb' volboostyt.deb
           [ "${{ inputs.minimalnav }}" = true ] && rel TributeOne/MinimalNav '*-rootless.deb' minimalnav.deb
           [ "${{ inputs.iosgridview }}" = true ] && rel TributeOne/IOSGridView '*-rootless.deb' iosgridview.deb
-          gh release download nightly --repo "Tonwalter888/YouMod" --pattern '*_iphoneos-arm64.deb' --output youmod.deb
           echo "YOUMOD_VERSION=$(dpkg-deb -f youmod.deb Version)" >> $GITHUB_ENV
           ls -l ${{ github.workspace }}/*.deb
 
